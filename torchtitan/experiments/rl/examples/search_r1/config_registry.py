@@ -29,6 +29,7 @@ from torchtitan.experiments.rl.actors.generator import (
 )
 from torchtitan.experiments.rl.actors.trainer import PolicyTrainer
 from torchtitan.experiments.rl.batcher import BatchConfig, Batcher
+from torchtitan.experiments.rl.models.vllm_registry import InferenceParallelismConfig
 from torchtitan.experiments.rl.examples.search_r1.rollouter import SearchR1Rollouter
 from torchtitan.experiments.rl.losses import DAPOLoss
 from torchtitan.experiments.rl.observability.metrics import MetricsProcessor
@@ -87,12 +88,12 @@ def rl_grpo_qwen3_1_7b_search_r1() -> RLTrainer.Config:
         ),
         generator=VLLMGenerator.Config(
             model_dtype="bfloat16",
-            parallelism=ParallelismConfig(
-                data_parallel_shard_degree=1,
+            # The generator config field is typed InferenceParallelismConfig (a
+            # focused inference subset); it carries its own DP/TP/EP degrees and
+            # translates to the training ParallelismConfig via to_training().
+            parallelism=InferenceParallelismConfig(
+                data_parallel_degree=1,
                 tensor_parallel_degree=4,
-                data_parallel_replicate_degree=1,
-                enable_sequence_parallel=False,
-                disable_loss_parallel=True,
             ),
             # TODO(#3668): re-enable cudagraph once the large-batch capture bug is
             # fixed. Full cudagraph capture at large batch corrupts generation on this
