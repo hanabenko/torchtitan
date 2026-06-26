@@ -18,6 +18,27 @@ import torch
 
 
 class TestQwen35AdapterTying(unittest.TestCase):
+    def test_debugmodel_is_hybrid_and_first_attention_skips_deltanet(self):
+        try:
+            from torchtitan.models.qwen3_5 import qwen3_5_configs
+        except ImportError as e:
+            # qwen3_5 imports flash-linear-attention; skip where it is absent.
+            self.skipTest(f"qwen3_5 dependencies unavailable: {e}")
+
+        model_config = qwen3_5_configs["debugmodel"](attn_backend="varlen")
+
+        self.assertIsNone(model_config.layers[0].attention)
+        self.assertIsNotNone(model_config.layers[0].delta_net)
+        self.assertIsNotNone(model_config.first_attention)
+        self.assertIs(
+            model_config.first_attention,
+            next(
+                layer.attention
+                for layer in model_config.layers
+                if layer.attention is not None
+            ),
+        )
+
     def test_to_hf_skips_lm_head_when_tied(self):
         try:
             from torchtitan.models.qwen3_5 import qwen3_5_configs

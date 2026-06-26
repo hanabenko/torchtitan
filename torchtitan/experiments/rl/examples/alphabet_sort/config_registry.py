@@ -205,7 +205,9 @@ def rl_grpo_qwen3_0_6b_flex_batch_invariant() -> RLTrainer.Config:
         attn_backend="flex",
         converters=[BatchInvariantFlexConverter.Config()],
     )
-    block_size = config.model_spec.model.layers[0].attention.inner_attention.block_size
+    attn_config = config.model_spec.model.first_attention
+    assert attn_config is not None
+    block_size = attn_config.inner_attention.block_size
     config.batcher = dataclasses.replace(
         config.batcher, per_sample_pad_multiple=block_size
     )

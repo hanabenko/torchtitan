@@ -85,22 +85,29 @@ def generate() -> None:
     max_num_seqs = args.max_num_seqs
     is_rank0 = os.environ.get("RANK", "0") == "0"
 
-    # Register TorchTitan model with vLLM before engine creation
-    register_to_vllm(
-        config.model_spec,
-        parallelism=gen_config.parallelism,
-        compile_config=config.compile,
-        checkpoint_config=CheckpointManager.Config(
-            enable=True,
-            initial_load_in_hf=True,
-            initial_load_path=model_path,
-        ),
-    )
-    logger.info("Registered TorchTitan model with vLLM")
+    native = gen_config.backend == "vllm_native"
+    if native:
+        logger.info("Using vLLM-native model backend")
+    else:
+        # Register TorchTitan model with vLLM before engine creation.
+        register_to_vllm(
+            config.model_spec,
+            parallelism=gen_config.parallelism,
+            compile_config=config.compile,
+            checkpoint_config=CheckpointManager.Config(
+                enable=True,
+                initial_load_in_hf=True,
+                initial_load_path=model_path,
+            ),
+        )
+        logger.info("Registered TorchTitan model with vLLM")
 
-    inner_attn = config.model_spec.model.layers[0].attention.inner_attention
-    if not isinstance(inner_attn, (VarlenAttention.Config, FlexAttention.Config)):
-        raise ValueError("Only varlen and flex attention backends are supported.")
+        attn_config = config.model_spec.model.first_attention
+        if attn_config is None:
+            raise ValueError("Model has no full-attention layer for vLLM generation.")
+        inner_attn = attn_config.inner_attention
+        if not isinstance(inner_attn, (VarlenAttention.Config, FlexAttention.Config)):
+            raise ValueError("Only varlen and flex attention backends are supported.")
 
     os.environ["VLLM_USE_V2_MODEL_RUNNER"] = "0"
     set_batch_invariance(gen_config.debug.batch_invariant)
@@ -126,7 +133,6 @@ def generate() -> None:
         # Model configuration
         model=model_path,
         trust_remote_code=True,
-        config_format=TORCHTITAN_CONFIG_FORMAT,
         dtype=gen_config.model_dtype,
         # Parallelism configuration
         tensor_parallel_size=gen_config.parallelism.tensor_parallel_degree,
@@ -138,24 +144,30 @@ def generate() -> None:
         # Memory and performance
         gpu_memory_utilization=gen_config.gpu_memory_limit,
         enforce_eager=not gen_config.cudagraph.enable,
-        attention_config=AttentionConfig(
+        disable_log_stats=False,
+    )
+    if native:
+        if gen_config.vllm_additional_config:
+            engine_kwargs["additional_config"] = gen_config.vllm_additional_config
+    else:
+        engine_kwargs["config_format"] = TORCHTITAN_CONFIG_FORMAT
+        engine_kwargs["attention_config"] = AttentionConfig(
             backend=(
                 AttentionBackendEnum.FLEX_ATTENTION
                 if isinstance(inner_attn, FlexAttention.Config)
                 else AttentionBackendEnum.CUSTOM
             ),
-        ),
-        disable_log_stats=False,
-    )
+        )
     engine_kwargs["max_model_len"] = config.model_spec.model.max_seq_len
     engine_kwargs["max_num_seqs"] = max_num_seqs
     if not has_cuda_capability(9, 0):
         engine_kwargs["block_size"] = 256
-    vllm_compilation_config = gen_config.cudagraph.get_vllm_compilation_config(
-        max_num_seqs=max_num_seqs,
-    )
-    if vllm_compilation_config is not None:
-        engine_kwargs["compilation_config"] = vllm_compilation_config
+    if not native:
+        vllm_compilation_config = gen_config.cudagraph.get_vllm_compilation_config(
+            max_num_seqs=max_num_seqs,
+        )
+        if vllm_compilation_config is not None:
+            engine_kwargs["compilation_config"] = vllm_compilation_config
     if gen_config.debug.seed is not None:
         engine_kwargs["seed"] = gen_config.debug.seed
     engine_args = EngineArgs(**engine_kwargs)

@@ -46,7 +46,10 @@ class BatchInvariantFlexConverter(ModelConfigConverter):
 
     def convert(self, model_config) -> None:
         for layer_cfg in model_config.layers:
-            inner = layer_cfg.attention.inner_attention
+            attention = getattr(layer_cfg, "attention", None)
+            if attention is None:
+                continue
+            inner = attention.inner_attention
             if isinstance(inner, FlexAttention.Config):
                 inner.kernel_options["BACKEND"] = "TRITON"
                 inner.kernel_options["BLOCK_M"] = self._BLOCK_M

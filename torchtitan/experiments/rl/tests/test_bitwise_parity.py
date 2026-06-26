@@ -195,7 +195,9 @@ def build_inference_engine(config: RLTrainer.Config) -> LLMEngine:
     """Create a vLLM LLMEngine with torchtitan model from the RL config."""
     gen_config = config.generator
 
-    inner_attn = config.model_spec.model.layers[0].attention.inner_attention
+    attn_config = config.model_spec.model.first_attention
+    assert attn_config is not None
+    inner_attn = attn_config.inner_attention
     use_flex = isinstance(inner_attn, FlexAttention.Config)
 
     # Mirror the production VLLMGenerator so the test exercises the same
@@ -320,7 +322,9 @@ def _flex_prefill_logprobs(model, input_tensors, seq_lens, device):
     mode, create a BlockMask via ``get_document_mask_mod`` +
     ``get_causal_mask_mod``, and extract per-document logprobs.
     """
-    inner_attn = model.config.layers[0].attention.inner_attention
+    attn_config = model.config.first_attention
+    assert attn_config is not None
+    inner_attn = attn_config.inner_attention
     assert isinstance(inner_attn, FlexAttention.Config)
     block_size = inner_attn.block_size
 
